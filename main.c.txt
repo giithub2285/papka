@@ -1,0 +1,254 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int utf8_to_unicode(const unsigned char *bytes, int *charlen) {
+    if (bytes[0] < 0x80) {
+        *charlen = 1;
+        return bytes[0];
+    }
+    else if ((bytes[0] & 0xE0) == 0xC0) {
+        if ((bytes[1] & 0xC0) != 0x80) return 0xFFFD;
+        *charlen = 2;
+        return ((bytes[0] & 0x1F) << 6) | (bytes[1] & 0x3F);
+    }
+    else if ((bytes[0] & 0xF0) == 0xE0) {
+        if ((bytes[1] & 0xC0) != 0x80 || (bytes[2] & 0xC0) != 0x80) return 0xFFFD;
+        *charlen = 3;
+        return ((bytes[0] & 0x0F) << 12) | ((bytes[1] & 0x3F) << 6) | (bytes[2] & 0x3F);
+    }
+    else if ((bytes[0] & 0xF8) == 0xF0) {
+        if ((bytes[1] & 0xC0) != 0x80 || (bytes[2] & 0xC0) != 0x80 || (bytes[3] & 0xC0) != 0x80) return 0xFFFD;
+        *charlen = 4;
+        return ((bytes[0] & 0x07) << 18) | ((bytes[1] & 0x3F) << 12) | ((bytes[2] & 0x3F) << 6) | (bytes[3] & 0x3F);
+    }
+    else {
+        *charlen = 1;
+        return 0xDC80 + bytes[0];
+    }
+}
+
+int unicode_to_utf8(int unicode, unsigned char *output) {
+    if (unicode <= 0x7F) {
+        output[0] = unicode;
+        return 1;
+    }
+    else if (unicode <= 0x7FF) {
+        output[0] = 0xC0 | (unicode >> 6);
+        output[1] = 0x80 | (unicode & 0x3F);
+        return 2;
+    }
+    else if (unicode <= 0xFFFF) {
+        output[0] = 0xE0 | (unicode >> 12);
+        output[1] = 0x80 | ((unicode >> 6) & 0x3F);
+        output[2] = 0x80 | (unicode & 0x3F);
+        return 3;
+    }
+    else if (unicode <= 0x10FFFF) {
+        output[0] = 0xF0 | (unicode >> 18);
+        output[1] = 0x80 | ((unicode >> 12) & 0x3F);
+        output[2] = 0x80 | ((unicode >> 6) & 0x3F);
+        output[3] = 0x80 | (unicode & 0x3F);
+        return 4;
+    }
+    else {
+        output[0] = 0xEF;
+        output[1] = 0xBF;
+        output[2] = 0xBD;
+        return 3;
+    }
+}
+
+int cp1251_to_unicode(unsigned char c) {
+    if (c < 0x80) return c;
+    if (c >= 0xC0 && c <= 0xFF) {
+        if (c <= 0xDF) return 0x0410 + (c - 0xC0);
+        else return 0x0430 + (c - 0xE0);
+    }
+    if (c == 0xA8) return 0x0401;
+    if (c == 0xB8) return 0x0451;
+    return 0xFFFD;
+}
+
+unsigned char unicode_to_cp1251(int unicode) {
+    if (unicode < 0x80) return unicode;
+    if (unicode >= 0x0410 && unicode <= 0x042F) return 0xC0 + (unicode - 0x0410);
+    if (unicode >= 0x0430 && unicode <= 0x044F) return 0xE0 + (unicode - 0x0430);
+    if (unicode == 0x0401) return 0xA8;
+    if (unicode == 0x0451) return 0xB8;
+    return '?';
+}
+
+int cp866_to_unicode(unsigned char c) {
+    if (c < 0x80) return c;
+    if (c >= 0x80 && c <= 0xAF) return 0x0410 + (c - 0x80);
+    if (c >= 0xE0 && c <= 0xEF) return 0x0440 + (c - 0xE0);
+    return 0xFFFD;
+}
+
+unsigned char unicode_to_cp866(int unicode) {
+    if (unicode < 0x80) return unicode;
+    if (unicode >= 0x0410 && unicode <= 0x043F) return 0x80 + (unicode - 0x0410);
+    if (unicode >= 0x0440 && unicode <= 0x044F) return 0xE0 + (unicode - 0x0440);
+    return '?';
+}
+
+int koi8r_to_unicode(unsigned char c) {
+    if (c < 0x80) return c;
+    if (c >= 0xC0 && c <= 0xDF) return 0x0410 + (c - 0xC0);
+    if (c >= 0xE0 && c <= 0xFF) return 0x0430 + (c - 0xE0);
+    return 0xFFFD;
+}
+
+unsigned char unicode_to_koi8r(int unicode) {
+    if (unicode < 0x80) return unicode;
+    if (unicode >= 0x0410 && unicode <= 0x042F) return 0xC0 + (unicode - 0x0410);
+    if (unicode >= 0x0430 && unicode <= 0x044F) return 0xE0 + (unicode - 0x0430);
+    return '?';
+}
+
+int main(int argc, char *argv[]) {
+    if (argc == 1) {
+        fprintf(stderr, "how to use: %s input.txt output.txt code [incode]\n", argv[0]);
+        return 1;
+    }
+    
+    if (argc < 4) {
+        return 1;
+    }
+    
+    char *inputfile = argv[1];
+    char *outputfile = argv[2];
+    int outcode = atoi(argv[3]);
+    int incode = -1;
+    
+    if (argc > 4) {
+        incode = atoi(argv[4]);
+    }
+    
+    if (outcode < 0 || outcode > 6) {
+        return 1;
+    }
+    
+    FILE *fin = fopen(inputfile, "rb");
+    if (!fin) {
+        return 1;
+    }
+    
+    FILE *fout = fopen(outputfile, "wb");
+    if (!fout) {
+        fclose(fin);
+        return 1;
+    }
+    
+    fseek(fin, 0, SEEK_END);
+    long filesize = ftell(fin);
+    fseek(fin, 0, SEEK_SET);
+    
+    unsigned char *data = malloc(filesize);
+    if (!data) {
+        fclose(fin);
+        fclose(fout);
+        return 1;
+    }
+    
+    fread(data, 1, filesize, fin);
+    
+    if (incode == -1) {
+        if (filesize >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
+            incode = 1;
+        } else if (filesize >= 2 && data[0] == 0xFF && data[1] == 0xFE) {
+            incode = 2;
+        } else if (filesize >= 2 && data[0] == 0xFE && data[1] == 0xFF) {
+            incode = 3;
+        } else {
+            incode = 0;
+        }
+    }
+    
+    if (incode < 0 || incode > 6) {
+        free(data);
+        fclose(fin);
+        fclose(fout);
+        return 1;
+    }
+    
+    if (outcode == 1) {
+        fputc(0xEF, fout);
+        fputc(0xBB, fout);
+        fputc(0xBF, fout);
+    } else if (outcode == 2) {
+        fputc(0xFF, fout);
+        fputc(0xFE, fout);
+    } else if (outcode == 3) {
+        fputc(0xFE, fout);
+        fputc(0xFF, fout);
+    }
+    
+    int pos = 0;
+    if (incode == 1) pos = 3;
+    if (incode == 2 || incode == 3) pos = 2;
+    
+    while (pos < filesize) {
+        int unicodechar = 0;
+        int bytesprocessed = 1;
+        
+        if (incode == 0 || incode == 1) {
+            int charlen;
+            unicodechar = utf8_to_unicode(&data[pos], &charlen);
+            bytesprocessed = charlen;
+        }
+        else if (incode == 2) {
+            if (pos + 1 < filesize) {
+                unicodechar = data[pos] | (data[pos + 1] << 8);
+                bytesprocessed = 2;
+            }
+        }
+        else if (incode == 3) {
+            if (pos + 1 < filesize) {
+                unicodechar = (data[pos] << 8) | data[pos + 1];
+                bytesprocessed = 2;
+            }
+        }
+        else if (incode == 4) {
+            unicodechar = cp1251_to_unicode(data[pos]);
+        }
+        else if (incode == 5) {
+            unicodechar = cp866_to_unicode(data[pos]);
+        }
+        else if (incode == 6) {
+            unicodechar = koi8r_to_unicode(data[pos]);
+        }
+        
+        if (outcode == 0 || outcode == 1) {
+            unsigned char utf8bytes[4];
+            int len = unicode_to_utf8(unicodechar, utf8bytes);
+            fwrite(utf8bytes, 1, len, fout);
+        }
+        else if (outcode == 2) {
+            fputc(unicodechar & 0xFF, fout);
+            fputc((unicodechar >> 8) & 0xFF, fout);
+        }
+        else if (outcode == 3) {
+            fputc((unicodechar >> 8) & 0xFF, fout);
+            fputc(unicodechar & 0xFF, fout);
+        }
+        else if (outcode == 4) {
+            fputc(unicode_to_cp1251(unicodechar), fout);
+        }
+        else if (outcode == 5) {
+            fputc(unicode_to_cp866(unicodechar), fout);
+        }
+        else if (outcode == 6) {
+            fputc(unicode_to_koi8r(unicodechar), fout);
+        }
+        
+        pos += bytesprocessed;
+    }
+    
+    free(data);
+    fclose(fin);
+    fclose(fout);
+    
+    return 0;
+}
